@@ -1,3 +1,4 @@
+import asyncio
 import io
 import os
 import re
@@ -319,7 +320,7 @@ async def analyze(
         fidelity = {"wer": None, "cer": None, "match": False}
 
     # 3. Prosodie
-    prosody = compute_prosody(audio_bytes)
+    prosody = await asyncio.to_thread(compute_prosody, audio_bytes)
 
     # 4. SER
     ser_data = await call_ser(audio_bytes, filename)
@@ -369,9 +370,12 @@ async def mood_endpoint(file: UploadFile = File(...)):
     if not audio_bytes:
         return JSONResponse(status_code=400, content={"error": "Leere Datei."})
 
-    # Prosodie immer berechnen (bleibt im Response + dient als Fallback)
+    # Prosodie immer berechnen (bleibt im Response + dient als Fallback).
+    # In einem Thread: librosa.pyin braucht auf misterhandy ~5 s fuer 20 s Audio
+    # und blockierte sonst den Event-Loop -> /fingerabdruck (parallel vom
+    # Assistenten angefragt, 3 s Timeout) lief in "Erkennung ausgefallen".
     try:
-        prosody = compute_prosody(audio_bytes)
+        prosody = await asyncio.to_thread(compute_prosody, audio_bytes)
     except Exception as e:
         logger.error(f"/mood Prosodie-Fehler: {e}")
         return JSONResponse(status_code=422, content={"error": f"WAV konnte nicht verarbeitet werden: {e}"})
@@ -480,6 +484,12 @@ def _fp_session():
         return _fp_sess
 
 
+def _fingerabdruck_rechnen(audio: np.ndarray) -> np.ndarray:
+    f = _fbank(audio)
+    e = _fp_session().run(None, {"feats": f[None, :, :]})[0][0]
+    return e / np.linalg.norm(e)
+
+
 @app.post("/fingerabdruck")
 async def fingerabdruck(request: Request):
     roh = await request.body()
@@ -488,9 +498,8 @@ async def fingerabdruck(request: Request):
     audio = np.frombuffer(roh, dtype="<f4")
     t = time.perf_counter()
     try:
-        f = _fbank(audio)
-        e = _fp_session().run(None, {"feats": f[None, :, :]})[0][0]
-        e = e / np.linalg.norm(e)
+        # In einem Thread, damit /mood (librosa) den Fingerabdruck nicht aufhaelt.
+        e = await asyncio.to_thread(_fingerabdruck_rechnen, audio)
     except Exception as exc:
         logger.error(f"/fingerabdruck: {exc}")
         return JSONResponse(status_code=500, content={"error": str(exc)})
