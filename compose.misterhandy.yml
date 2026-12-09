@@ -47,10 +47,10 @@ services:
       - "/modelle/Qwen3-ASR-1.7B-Q8_0.gguf"
       - "--mmproj"
       - "/modelle/mmproj-Qwen3-ASR-1.7B-Q8_0.gguf"
-      # Audio-Encoder auf der CPU wie auf rouven (dort wegen Diarization-Speicher).
-      # Hier gibt es keine Diarization mehr; ob der Encoder auf der M60 schneller
-      # ist, ist noch nicht gemessen -> vorerst wie rouven.
-      - "--no-mmproj-offload"
+      # Audio-Encoder auf der GPU (seit 2026-12-09): der Xeon E5-1620 hat kein
+      # AVX2, auf der CPU brauchte der Encoder 7-11 s fuer eine 8-13-s-Aeusserung
+      # (rouven: <1 s). Gemessen an 23 Aufnahmen: CPU 186,9 s, M60 33,2 s,
+      # Text gleichwertig. GPU0 +~1 GB. Zurueck: "--no-mmproj-offload" wieder rein.
       - "-ngl"
       - "99"
       - "-c"
